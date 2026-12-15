@@ -64,13 +64,33 @@ VYPADKY = ("Kód;Názov;Predmet;Účinnosť;Podanie\n"
            "2222C;Paralen;Z;2026-12-31;2026-11-01\n").encode("utf-8-sig")
 
 
+def vypadky_xlsx() -> bytes:
+    """Formát exportu ŠÚKL od 14. 12. 2026 (www.sukl.sk/informacie-o-dostupnosti-liekov-na-trhu)."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Kód ŠÚKL", "Názov lieku", "Doplnok názvu", "ATC kód", "ATC názov", "Typ oznámenia",
+               "Platnosť od", "Dátum hlásenia", "Predpokladaný termín obnovenia", "Dôvod"])
+    ws.append(["8723B", "Helicid 10", "cps", "A02BC01", "Omeprazole", "Prerušenie", "1.11.2026", "30.10.2026 10:00", None, None])
+    ws.append(["1111A", "Omeprazol Teva", "", "A02BC01", "", "Prerušenie", "1.10.2026", "30.9.2026 09:00", None, None])
+    ws.append(["1111A", "Omeprazol Teva", "", "A02BC01", "", "Obnovenie", "5.11.2026", "4.11.2026 09:00", None, None])
+    ws.append(["2222C", "Paralen", "", "N02BE01", "", "Zrušenie", "31.12.2026", "1.11.2026 12:00", None, "Obchodné dôvody"])
+    ws.append(["3333D", "Nový liek", "", "C10AA05", "", "Prvé uvedenie", "1.9.2026", "1.9.2026 08:00", None, None])
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
 class PipelineTest(unittest.TestCase):
     def setUp(self):
         self._min = (bd.MIN_REGISTER, bd.MIN_KATEGORIZACIA)
         bd.MIN_REGISTER, bd.MIN_KATEGORIZACIA = 3, 2
+        self._min_vyp = bd.MIN_VYPADKY_HLASENI
+        bd.MIN_VYPADKY_HLASENI = 3
 
     def tearDown(self):
         bd.MIN_REGISTER, bd.MIN_KATEGORIZACIA = self._min
+        bd.MIN_VYPADKY_HLASENI = self._min_vyp
 
     def test_register(self):
         r = bd.parse_register(register_zip())
@@ -103,6 +123,26 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(v["8723B"], ["R", "2026-11-01"])      # prerušené
         self.assertNotIn("1111A", v)                           # obnovené
         self.assertEqual(v["2222C"], ["PZ", "2026-12-31"])     # ohlásené skončenie
+
+    def test_vypadky_xlsx(self):
+        v = bd.parse_vypadky(vypadky_xlsx(), dt.date(2026, 11, 12))
+        self.assertEqual(v["8723B"], ["R", "2026-11-01"])      # prerušené
+        self.assertNotIn("1111A", v)                           # obnovené
+        self.assertEqual(v["2222C"], ["PZ", "2026-12-31"])     # ohlásené zrušenie
+        self.assertNotIn("3333D", v)                           # prvé uvedenie nie je výpadok
+        self.assertEqual(v, bd.parse_vypadky(VYPADKY, dt.date(2026, 11, 12)))
+
+    def test_vypadky_xlsx_zly_format(self):
+        import openpyxl
+        wb = openpyxl.Workbook()
+        wb.active.append(["Iný", "stĺpec"])
+        b = io.BytesIO()
+        wb.save(b)
+        with self.assertRaises(SystemExit):
+            bd.parse_vypadky(b.getvalue(), dt.date(2026, 11, 12))
+        bd.MIN_VYPADKY_HLASENI = 100
+        with self.assertRaises(SystemExit):                    # podozrivo málo hlásení
+            bd.parse_vypadky(vypadky_xlsx(), dt.date(2026, 11, 12))
 
     def test_zmeny_doplatkov(self):
         _, teraz = bd.parse_kategorizacia(kategorizacia_xlsx())
