@@ -55,7 +55,9 @@ MZ_LIST = ("https://www.health.gov.sk/odbornik/kategorizacia-a-cenotvorba/katego
            "zoznam-kategorizovanych-liekov/lieky{ym}/")
 # Od 14. 12. 2026 ŠÚKL zverejňuje hlásenia o dodávkach na novej adrese, export len ako XLSX.
 # vsetky_hlasenia=T: aj staršie hlásenia k lieku, aby sa dal určiť aktuálny stav (prerušenie → obnovenie).
+# Export má najviac 10 000 riadkov, preto sťahujeme aj zoznam s posledným hlásením ku každému lieku.
 VYPADKY_URL = "https://www.sukl.sk/informacie-o-dostupnosti-liekov-na-trhu?vsetky_hlasenia=T&export=xlsx"
+VYPADKY_POSLEDNE_URL = "https://www.sukl.sk/informacie-o-dostupnosti-liekov-na-trhu?export=xlsx"
 PREDOSLE_DATA_URL = "https://dextroza22.github.io/liekovka/lieky.json.gz"
 MIN_VYPADKY_HLASENI = 500   # v novembri 2026 ich bolo cca 6 400; menej znamená zmenu formátu
 STIAHNUTIA_RSS = "https://www.sukl.sk/sk/rss?page_id=1355&pid=208&days=365"
@@ -333,12 +335,22 @@ def parse_kategorizacia(blob: bytes) -> tuple[list, dict]:
 
 # ---------------------------------------------------------------- 3. výpadky ŠÚKL
 
-def parse_vypadky(blob: bytes, today: dt.date) -> dict:
+def parse_vypadky(blob, today: dt.date) -> dict:
     """Aktuálny stav dodávok pre každý kód ŠÚKL.
 
     R = dodávky prerušené, Z = dodávky skončené, PR/PZ = prerušenie/skončenie ohlásené do budúcna.
     Obnovenie dodávok (O) stav ruší.
     """
+    if isinstance(blob, (list, tuple)):          # viac exportov XLSX: spojiť hlásenia
+        by_kod: dict[str, list] = {}
+        for b in blob:
+            for kod, ev in _vypadky_xlsx(b, min_hlaseni=0).items():
+                by_kod[kod] = sorted(set(by_kod.get(kod, [])) | set(ev))
+        pocet = sum(len(v) for v in by_kod.values())
+        if pocet < MIN_VYPADKY_HLASENI:
+            raise SystemExit(f"Výpadky: podozrivo málo hlásení ({pocet})")
+        log(f"  spolu {pocet} rôznych hlásení, {len(by_kod)} liekov")
+        return _stav_vypadkov(by_kod, today)
     if blob[:2] == b"PK":
         return _stav_vypadkov(_vypadky_xlsx(blob), today)
     text = blob.decode("utf-8-sig", errors="replace")
@@ -376,7 +388,7 @@ def _datum(v) -> str:
     return t[:10] if re.fullmatch(r"\d{4}-\d\d-\d\d", t[:10]) else ""
 
 
-def _vypadky_xlsx(blob: bytes) -> dict:
+def _vypadky_xlsx(blob: bytes, min_hlaseni: int | None = None) -> dict:
     """Export z www.sukl.sk/informacie-o-dostupnosti-liekov-na-trhu: Kód ŠÚKL, ..., Typ oznámenia, Platnosť od, ..."""
     rows = xlsx_rows(blob)
     head = [txt(h) for h in next(rows)]
@@ -393,7 +405,7 @@ def _vypadky_xlsx(blob: bytes) -> dict:
         if kod and typ and od:
             by_kod.setdefault(kod, []).append((od, typ))
             pocet += 1
-    if pocet < MIN_VYPADKY_HLASENI:
+    if pocet < (MIN_VYPADKY_HLASENI if min_hlaseni is None else min_hlaseni):
         raise SystemExit(f"XLSX výpadkov má podozrivo málo hlásení ({pocet}), stĺpce {head}")
     log(f"  {pocet} hlásení o dodávkach, {len(by_kod)} liekov")
     return by_kod
@@ -719,7 +731,8 @@ def main():
 
     log("3/3 Výpadky ŠÚKL")
     try:
-        vyp_blob = a.vypadky_csv.read_bytes() if a.vypadky_csv else download(VYPADKY_URL, attempts=5)
+        vyp_blob = a.vypadky_csv.read_bytes() if a.vypadky_csv else [
+            download(VYPADKY_URL, attempts=5), download(VYPADKY_POSLEDNE_URL, attempts=5)]
         vypadky = parse_vypadky(vyp_blob, today)
         log(f"  {len(vypadky)} liekov s prerušenými alebo skončenými dodávkami")
     except (SystemExit, Exception) as e:  # noqa: BLE001

@@ -131,6 +131,8 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(v["2222C"], ["PZ", "2026-12-31"])     # ohlásené zrušenie
         self.assertNotIn("3333D", v)                           # prvé uvedenie nie je výpadok
         self.assertEqual(v, bd.parse_vypadky(VYPADKY, dt.date(2026, 11, 12)))
+        # dva exporty (všetky hlásenia + posledné k lieku) sa spoja bez duplicít
+        self.assertEqual(bd.parse_vypadky([vypadky_xlsx(), vypadky_xlsx()], dt.date(2026, 11, 12)), v)
 
     def test_vypadky_xlsx_zly_format(self):
         import openpyxl
