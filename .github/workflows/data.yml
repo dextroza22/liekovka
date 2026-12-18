@@ -30,7 +30,16 @@ jobs:
       - name: Testy skriptu
         run: python -m unittest tools/test_build_data.py
       - name: Zostaviť dáta
-        run: python3 tools/build_data.py --out dist
+        # Servery ŠÚKL a MZ SR občas na chvíľu nedostupné: pri chybe ešte dva pokusy po 20 a 40 minútach,
+        # až potom úloha zlyhá a príde e-mail (aplikácie si medzitým ponechajú posledné dáta).
+        timeout-minutes: 120
+        run: |
+          for cakaj in 0 20 40; do
+            if [ "$cakaj" != 0 ]; then echo "::warning::Pokus zlyhal, ďalší o $cakaj minút"; sleep $((cakaj*60)); fi
+            rm -rf dist
+            python3 tools/build_data.py --out dist && exit 0
+          done
+          exit 1
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
